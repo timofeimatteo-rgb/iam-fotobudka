@@ -153,6 +153,21 @@ select{width:100%;font:500 14px var(--text);border:1.5px solid var(--ink);backgr
   #stage{padding:22px 22px 18px}
 }
 #panel .scroll{padding:14px 18px 6px}.sec{margin-bottom:12px}
+@media (orientation:landscape) and (max-height:820px),(orientation:landscape) and (max-width:1366px){
+  #app{grid-template-rows:50px 1fr 104px;grid-template-columns:1fr 250px}
+  #app.clean{grid-template-columns:1fr 0}
+  #top{gap:18px;padding:0 18px}#top .logo{height:24px}#top .title{font-size:18px}
+  #top .sys{display:none}
+  #stage{padding:12px}
+  .pill{min-height:32px;padding:6px 9px 5px!important;font-size:12px!important}
+  .tog{width:42px!important;height:24px!important}.tog::after{width:15px!important;height:15px!important}.tog.on::after{left:21px!important}
+  .row{padding:4px 0!important;font-size:14px!important}
+  .sec{margin-bottom:9px}.sec h4{margin-bottom:6px}
+  #panel .scroll{padding:10px 14px 4px}
+  #shoot{height:56px;margin:0 14px 12px;font-size:22px}
+  .th{height:76px}#film .lbl{width:110px}#film .lbl b{font-size:22px}
+  #help{display:none}
+}
 </style>
 </head>
 <body>
@@ -194,6 +209,7 @@ select{width:100%;font:500 14px var(--text);border:1.5px solid var(--ink);backgr
         <div class="row"><span>Сетка</span><button class="tog" id="tGrid"></button></div>
         <div class="row"><span>Логотип на фото</span><button class="tog" id="tWm"></button></div>
         <div class="row"><span>Звук затвора</span><button class="tog on" id="tSnd"></button></div>
+        <div class="row"><span>Камера в 4K</span><button class="tog" id="tHq"></button></div>
       </div>
       <div class="sec"><h4><span class="n">05///</span>СОХРАНЕНИЕ</h4>
         <div class="folder">Кадры хранятся в ленте, даже если закрыть вкладку. Нажмите на кадр → <b style="color:#182EFF">[ В ФОТО ]</b> → «Сохранить изображение». Или всё сразу кнопкой <b style="color:#182EFF">[ ВСЕ В ФОТО ]</b> внизу.</div>
@@ -236,7 +252,7 @@ const ARS=[['16:9',16/9]];
 const S={fx:0,timer:3,mode:1,ar:3/4,arName:'3:4',mirror:true,grid:false,wm:false,snd:true,dir:null,shots:[],busy:false,sel:-1};
 try{Object.assign(S,JSON.parse(localStorage.getItem('iamBoothPad')||'{}'),{dir:null,shots:[],busy:false,sel:-1});}catch(e){}
 S.ar=16/9;S.arName='16:9';
-const save=()=>{try{localStorage.setItem('iamBoothPad',JSON.stringify({fx:S.fx,timer:S.timer,mode:S.mode,ar:S.ar,arName:S.arName,mirror:S.mirror,grid:S.grid,wm:S.wm,snd:S.snd,camId:S.camId}))}catch(e){}};
+const save=()=>{try{localStorage.setItem('iamBoothPad',JSON.stringify({fx:S.fx,timer:S.timer,mode:S.mode,ar:S.ar,arName:S.arName,mirror:S.mirror,grid:S.grid,wm:S.wm,snd:S.snd,hq:S.hq,camId:S.camId}))}catch(e){}};
 
 function pills(el,list,key,after){
   el.innerHTML='';
@@ -247,7 +263,7 @@ pills($('pFx'),FX,'fx',syncFoot);
 pills($('pTimer'),TIMERS,'timer');
 pills($('pMode'),MODES,'mode');
 function tog(id,key,after){const b=$(id);b.classList.toggle('on',!!S[key]);b.onclick=()=>{S[key]=!S[key];b.classList.toggle('on',S[key]);save();after&&after();};}
-tog('tMirror','mirror');tog('tGrid','grid',applyOverlays);tog('tWm','wm',applyOverlays);tog('tSnd','snd');
+tog('tMirror','mirror');tog('tGrid','grid',applyOverlays);tog('tWm','wm',applyOverlays);tog('tSnd','snd');tog('tHq','hq',()=>startCam(S.camId).catch(showErr));
 function applyOverlays(){$('grid').classList.toggle('on',S.grid);$('wm').style.display=S.wm?'block':'none';}
 applyOverlays();
 function syncFoot(){$('fFx').textContent=FX.find(f=>f[1]===S.fx)[0];$('fAr').textContent=S.arName;$('fNo').textContent=String(S.shots.length+1).padStart(3,'0');}
@@ -293,19 +309,29 @@ let stream=null,ready=false;
 function crop(){const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return null;const va=vw/vh;let w,h;
   if(va>S.ar){h=vh;w=Math.round(vh*S.ar);}else{w=vw;h=Math.round(vw/S.ar);}
   return {w,h,ox:(vw-w)/2/vw,oy:(vh-h)/2/vh,sx:w/vw,sy:h/vh};}
+/* превью рисуется в размере окна на экране, полный размер — только в момент снимка */
+let pScale=1,fpsT=performance.now(),fpsN=0,lastVT=-1;
+function render(w,h,c,upload){
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  gl.viewport(0,0,w,h);gl.bindTexture(gl.TEXTURE_2D,tex);
+  if(upload)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
+  gl.uniform2f(U.off,c.ox,c.oy);gl.uniform2f(U.sc,c.sx,c.sy);gl.uniform2f(U.res,c.w,c.h);
+  gl.uniform1f(U.mir,S.mirror?1:0);gl.uniform1f(U.t,performance.now()/1000);gl.uniform1i(U.fx,S.fx);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
 function draw(){
-  if(ready&&video.readyState>=2){const c=crop();
-    if(cv.width!==c.w||cv.height!==c.h){cv.width=c.w;cv.height=c.h;$('fRes').textContent=c.w+'×'+c.h;}
-    gl.viewport(0,0,c.w,c.h);gl.bindTexture(gl.TEXTURE_2D,tex);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,video);
-    gl.uniform2f(U.off,c.ox,c.oy);gl.uniform2f(U.sc,c.sx,c.sy);gl.uniform2f(U.res,c.w,c.h);
-    gl.uniform1f(U.mir,S.mirror?1:0);gl.uniform1f(U.t,performance.now()/1000);gl.uniform1i(U.fx,S.fx);
-    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
+  if(ready&&video.readyState>=2&&!S.grabbing){const c=crop();
+    const vw=$('view').clientWidth||c.w,dpr=Math.min(window.devicePixelRatio||1,2);
+    const k=Math.min(1,vw*dpr*pScale/c.w);const w=Math.max(2,Math.round(c.w*k)),h=Math.max(2,Math.round(c.h*k));
+    const vt=video.currentTime;const fresh=vt!==lastVT;lastVT=vt;
+    render(w,h,c,fresh||S.fx===5);
+    $('fRes').textContent=c.w+'×'+c.h;
+    fpsN++;const now=performance.now();if(now-fpsT>2000){const fps=fpsN*1000/(now-fpsT);fpsN=0;fpsT=now;
+      if(fps<22&&pScale>0.5)pScale=Math.max(0.5,pScale-0.25);else if(fps>50&&pScale<1)pScale=Math.min(1,pScale+0.25);}}
   requestAnimationFrame(draw);}
 requestAnimationFrame(draw);
 
 /* ---------- раскладка окна ---------- */
-function layout(){const st=$('stage');const port=matchMedia('(orientation:portrait)').matches;const W=st.clientWidth-44,H=port?1e9:st.clientHeight-44-30-28-4-18;const W2=port?W+4:W;
+function layout(){const st=$('stage');const port=matchMedia('(orientation:portrait)').matches;const pad=parseFloat(getComputedStyle(st).paddingLeft)*2;const W=st.clientWidth-pad-4,H=port?1e9:st.clientHeight-pad-30-28-4-(getComputedStyle($('help')).display==='none'?0:18);const W2=port?W+4:W;
   let h=H,w=h*S.ar;if(w>W){w=W;h=w/S.ar;}
   $('view').style.width=Math.floor(w)+'px';$('view').style.height=Math.floor(h)+'px';}
 new ResizeObserver(layout).observe($('stage'));addEventListener('orientationchange',()=>setTimeout(layout,300));
@@ -316,7 +342,7 @@ async function listCams(){const ds=(await navigator.mediaDevices.enumerateDevice
   const cur=stream&&stream.getVideoTracks()[0].getSettings().deviceId;if(cur)sel.value=cur;}
 async function startCam(id){
   if(stream)stream.getTracks().forEach(t=>t.stop());ready=false;
-  const base={width:{ideal:3840},height:{ideal:2160},aspectRatio:{ideal:16/9},frameRate:{ideal:30}};if(!id)base.facingMode='user';
+  const base=S.hq?{width:{ideal:3840},height:{ideal:2160},aspectRatio:{ideal:16/9},frameRate:{ideal:30}}:{width:{ideal:1920},height:{ideal:1080},aspectRatio:{ideal:16/9},frameRate:{ideal:30}};if(!id)base.facingMode='user';
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){const e=new Error('nomedia');e.name=location.protocol==='https:'?'NoMediaDevices':'NotSecure';throw e;}
   const tries=id?[{...base,deviceId:{exact:id}},{deviceId:{exact:id}}]:[base,{facingMode:'user'},true];let last;stream=null;
   for(const v of tries){try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});break;}catch(e){last=e;if(e.name==='NotAllowedError')break;}}
@@ -327,6 +353,13 @@ async function startCam(id){
   await listCams();}
 $('cam').onchange=e=>startCam(e.target.value).catch(showErr);
 function showErr(e){const b=$('boot');b.style.display='flex';b.classList.add('fail');const n=e&&e.name||'';
+  const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  if(!IOS){const off=()=>$('sysTxt').textContent='I_AM SYS / CAMERA OFFLINE';
+    if(n==='NotSecure'){$('bootErr').innerHTML='Фотобудка открыта как файл. Откройте её по ссылке <b>https://timofeimatteo-rgb.github.io/iam-fotobudka/</b> в Chrome.';off();return;}
+    if(n==='NotAllowedError'){$('bootErr').innerHTML='Доступ к камере запрещён.<br><br>Нажмите на значок слева от адреса сайта → <b>Камера → Разрешить</b> и обновите страницу.<br>В Windows также проверьте: <b>Параметры → Конфиденциальность и защита → Камера</b> — доступ для приложений и для Chrome включён.';off();return;}
+    if(n==='NotReadableError'||n==='TrackStartError'||n==='AbortError'){$('bootErr').innerHTML='Камера занята другой программой.<br><br>Закройте Zoom, Teams, Telegram, OBS или другую вкладку, где включена камера, и обновите страницу.';off();return;}
+    if(n==='NotFoundError'||n==='OverconstrainedError'){$('bootErr').innerHTML='Камера не найдена. Проверьте, что она подключена и не выключена клавишей или шторкой на ноутбуке, затем обновите страницу.';off();return;}
+    $('bootErr').innerHTML='Камера недоступна. Обновите страницу и разрешите доступ к камере.<br><br><span style="color:#182EFF">'+n+'</span>';off();return;}
   if(n==='NotSecure'){$('bootErr').innerHTML='Фотобудка открыта как файл, а на iPad камера работает только по ссылке <b>https://</b>.<br><br>Откройте фотобудку по ссылке в Safari — не из приложения «Файлы» и не из Telegram.';$('sysTxt').textContent='I_AM SYS / CAMERA OFFLINE';return;}
   if(n==='NoMediaDevices'){$('bootErr').innerHTML='Этот браузер не даёт доступ к камере. Откройте ссылку в <b>Safari</b> (во встроенном браузере Telegram или Instagram камера не работает).';$('sysTxt').textContent='I_AM SYS / CAMERA OFFLINE';return;}
   if(n==='NotAllowedError'){$('bootErr').innerHTML='Доступ к камере запрещён.<br><br>Нажмите <b>«аА»</b> в адресной строке → <b>Настройки веб-сайта → Камера → Разрешить</b>, затем обновите страницу. Или: <b>Настройки → Приложения → Safari → Камера → Спрашивать</b>.';$('sysTxt').textContent='I_AM SYS / CAMERA OFFLINE';return;}
@@ -347,7 +380,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function countdown(sec,label){if(!sec)return;const cd=$('cd');$('cdLab').textContent=label;cd.classList.add('on');
   for(let i=sec;i>0;i--){$('cdNum').textContent=i;beep(i===1?1320:880);await sleep(1000);}cd.classList.remove('on');}
 function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());}
-function grab(){const w=cv.width,h=cv.height,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(cv,0,0);
+function grab(){const cr=crop();S.grabbing=true;render(cr.w,cr.h,cr,true);const w=cv.width,h=cv.height,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(cv,0,0);S.grabbing=false;
   if(S.wm){const lw=w*.16,lh=lw*155/534;x.drawImage(logoImg['#FFFFFF'],w*.04,h-h*.04-lh,lw,lh);}return c;}
 const toBlob=(c,q=.95)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
 async function shoot(){
